@@ -1,6 +1,5 @@
 package de.elite12.musikbot.backend.songprovider;
 
-import com.neovisionaries.i18n.CountryCode;
 import de.elite12.musikbot.backend.config.ServiceProperties;
 import de.elite12.musikbot.backend.data.songprovider.PlaylistData;
 import de.elite12.musikbot.backend.data.songprovider.SongData;
@@ -16,6 +15,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.TaskScheduler;
 import org.springframework.stereotype.Component;
 import se.michaelthelin.spotify.SpotifyApi;
+import se.michaelthelin.spotify.enums.CountryCode;
 import se.michaelthelin.spotify.exceptions.SpotifyWebApiException;
 import se.michaelthelin.spotify.model_objects.credentials.ClientCredentials;
 import se.michaelthelin.spotify.model_objects.specification.*;
@@ -39,6 +39,8 @@ import java.util.regex.Pattern;
 )
 public class SpotifySongProvider implements SongProvider {
 
+    private static final int SPOTIFY_PAGE_SIZE = 50;
+    private static final int MAX_LISTED_TRACKS = 400;
     private static final Pattern SPOTIFY_SONG_URL_PATTERN = Pattern.compile("^(?:spotify:track:|(?:http|https)://(?:play|open)\\.spotify\\.com/(?:intl-[a-z]{2}/)?track/)([a-zA-Z0-9_]{22}).*$", Pattern.CASE_INSENSITIVE);
     private static final Pattern SPOTIFY_PLAYLIST_URL_PATTERN = Pattern.compile("^(?:spotify:playlist:|(?:http|https)://(?:play|open)\\.spotify\\.com/(?:intl-[a-z]{2}/)?playlist/)([a-zA-Z0-9]{22}).*$", Pattern.CASE_INSENSITIVE);
     private static final Pattern SPOTIFY_ALBUM_URL_PATTERN = Pattern.compile("^(?:spotify:album:|(?:http|https)://(?:play|open)\\.spotify\\.com/(?:intl-[a-z]{2}/)?album/)([a-zA-Z0-9]{22}).*$", Pattern.CASE_INSENSITIVE);
@@ -156,23 +158,25 @@ public class SpotifySongProvider implements SongProvider {
 
     private PlaylistData getSpotifyPlaylist(String pid, boolean withSongs) throws PlaylistNotFound, IOException {
         try {
-            Playlist playlist = this.spotifyApi.getPlaylist(pid).market(CountryCode.DE).fields("external_urls,name,tracks.total,owner.display_name").build().execute();
+            Playlist playlist = this.spotifyApi.getPlaylist(pid).market(CountryCode.DE).fields("external_urls,name,items.total,owner.display_name").build().execute();
+            int total = playlist.getItems().getTotal();
 
             PlaylistData.Entry[] playlistDataEntries = null;
             if (withSongs) {
                 List<PlaylistData.Entry> entries = new ArrayList<>();
 
-                for (int page = 0; page < Math.min(4, Math.ceil(playlist.getTracks().getTotal() / 100.0)); page++) {
-                    Paging<PlaylistTrack> tracks = this.spotifyApi.getPlaylistsItems(pid)
-                            .fields("items(track(type,name,external_urls,artists(name)))")
+                for (int offset = 0; offset < Math.min(total, MAX_LISTED_TRACKS); offset += SPOTIFY_PAGE_SIZE) {
+                    Paging<PlaylistTrack> tracks = this.spotifyApi.getPlaylistItems(pid)
+                            .fields("items(item(type,name,external_urls,artists(name)))")
                             .market(CountryCode.DE)
-                            .offset(page * 100)
+                            .limit(SPOTIFY_PAGE_SIZE)
+                            .offset(offset)
                             .build()
                             .execute();
 
                     entries.addAll(
                             Arrays.stream(tracks.getItems())
-                                    .map(PlaylistTrack::getTrack)
+                                    .map(PlaylistTrack::getItem)
                                     .map(t -> (Track) t)
                                     .map(
                                             track ->
@@ -192,7 +196,7 @@ public class SpotifySongProvider implements SongProvider {
                     "[%s] %s".formatted(playlist.getOwner().getDisplayName(), playlist.getName()),
                     playlist.getExternalUrls().get("spotify"),
                     "Spotify Playlist",
-                    playlist.getTracks().getTotal(),
+                    total,
                     playlistDataEntries
             );
         } catch (ParseException | SpotifyWebApiException e) {
@@ -203,8 +207,8 @@ public class SpotifySongProvider implements SongProvider {
 
     private SongData getSpotifyPlaylistEntry(String pid, int index) throws PlaylistNotFound, IOException, SongNotFound {
         try {
-            Paging<PlaylistTrack> tracks = this.spotifyApi.getPlaylistsItems(pid)
-                    .fields("items(track(id,type,name,external_urls,duration_ms,artists(name)))")
+            Paging<PlaylistTrack> tracks = this.spotifyApi.getPlaylistItems(pid)
+                    .fields("items(item(id,type,name,external_urls,duration_ms,artists(name)))")
                     .market(CountryCode.DE)
                     .offset(index)
                     .limit(1)
@@ -215,7 +219,7 @@ public class SpotifySongProvider implements SongProvider {
                 throw new SongNotFound();
             }
 
-            Track track = (Track) tracks.getItems()[0].getTrack();
+            Track track = (Track) tracks.getItems()[0].getItem();
 
             return new SongData(
                     track.getId(),
@@ -238,10 +242,11 @@ public class SpotifySongProvider implements SongProvider {
             if (withSongs) {
                 List<PlaylistData.Entry> entries = new ArrayList<>();
 
-                for (int page = 0; page < Math.min(4, Math.ceil(album.getTracks().getTotal() / 100.0)); page++) {
-                    Paging<TrackSimplified> tracks = this.spotifyApi.getAlbumsTracks(aid)
+                for (int offset = 0; offset < Math.min(album.getTracks().getTotal(), MAX_LISTED_TRACKS); offset += SPOTIFY_PAGE_SIZE) {
+                    Paging<TrackSimplified> tracks = this.spotifyApi.getAlbumTracks(aid)
                             .market(CountryCode.DE)
-                            .offset(page * 100)
+                            .limit(SPOTIFY_PAGE_SIZE)
+                            .offset(offset)
                             .build()
                             .execute();
 
@@ -276,7 +281,7 @@ public class SpotifySongProvider implements SongProvider {
 
     private SongData getSpotifyAlbumEntry(String aid, int index) throws PlaylistNotFound, IOException, SongNotFound {
         try {
-            Paging<TrackSimplified> tracks = this.spotifyApi.getAlbumsTracks(aid)
+            Paging<TrackSimplified> tracks = this.spotifyApi.getAlbumTracks(aid)
                     .market(CountryCode.DE)
                     .offset(index)
                     .limit(1)
@@ -306,7 +311,7 @@ public class SpotifySongProvider implements SongProvider {
         try {
             Artist artist = this.spotifyApi.getArtist(arid).build().execute();
 
-            Track[] tracks = this.spotifyApi.getArtistsTopTracks(arid, CountryCode.DE).build().execute();
+            Track[] tracks = this.spotifyApi.getArtistsTopTracks(arid).market(CountryCode.DE).build().execute();
             PlaylistData.Entry[] playlistDataEntries =
                     Arrays.stream(tracks)
                             .map(
@@ -333,7 +338,7 @@ public class SpotifySongProvider implements SongProvider {
 
     private SongData getSpotifyArtistEntry(String arid, int index) throws PlaylistNotFound, IOException, SongNotFound {
         try {
-            Track[] tracks = this.spotifyApi.getArtistsTopTracks(arid, CountryCode.DE).build().execute();
+            Track[] tracks = this.spotifyApi.getArtistsTopTracks(arid).market(CountryCode.DE).build().execute();
 
             if (tracks.length <= index) {
                 throw new SongNotFound();
