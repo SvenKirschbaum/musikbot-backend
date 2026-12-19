@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.29@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 
-FROM maven:3.10.2-amazoncorretto-25@sha256:b08903fd92b385dc92ba63039656d01566d0ca42994c3f34e47cb0ae2edcb1cb as build
+FROM maven:3.10.3-amazoncorretto-25@sha256:e2d94dc62db4617a16bef9253221b275b4d80666ec631562ead0e6ef9f7f9aed as build
 
 ARG VERSION=dev
 
